@@ -108,6 +108,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, call_pdd(["compare"] + links, timeout=300))
             return
+        if u.path == "/sku":
+            url = (q.get("url", [""])[0] or "").strip()
+            if not url:
+                self._send(400, {"error": "MISSING_URL"})
+                return
+            self._send(200, call_pdd(["sku", url], timeout=180))
+            return
         self._send(404, {"error": "NOT_FOUND"})
 
     def do_POST(self):

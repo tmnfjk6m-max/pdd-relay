@@ -33,6 +33,7 @@ chmod +x pdd
 ```bash
 ./pdd search "100W 氮化鎵 充電器" --top 10 --json
 ./pdd compare links.txt --json        # 每行一個 goods.html 連結
+./pdd sku "<goods URL>" --json         # 打開規格層，取真實價
 ./pdd login                            # 未登入時開掃碼頁並交還控制
 ./pdd close                            # 關閉任務空間
 ```
@@ -51,6 +52,29 @@ chmod +x pdd
 
 `price` 為券後價；`origin` 為原價；缺券後價時 `price` 回原價。
 
+## 真實價口徑
+
+**列表價只是參考，真實價須打開商品頁、進入規格選擇層方準。**
+
+搜尋列表的 `price` 來自 SSR，常與規格層不同。實測同一商品：
+
+- 列表／商詳首屏：券後 ¥26.9
+- 規格選擇層：券後 ¥29.9（券前 ¥34.9，2件9.3折、4件8.8折）
+
+故：
+
+- `search` 輸出帶 `priceBasis: "list"` 與提示；
+- `compare` 會自動點開規格層，成功則 `priceBasis: "sku"`、`price` 取規格價，`listPrice` 留參考；
+- 單品可用 `pdd sku <url>` 直接取規格層價與已選規格。
+
+```json
+{
+  "url": "...",
+  "skuOpened": true,
+  "sku": {"skuPrice": 29.9, "skuOrigin": 34.9, "selected": "黑色PD65W【20V3.25A】Typec接口"}
+}
+```
+
 ## 本機 HTTP（只讀）
 
 ```bash
@@ -64,7 +88,7 @@ curl "http://127.0.0.1:8787/health"
 
 - 認證：`X-Token` 標頭或 `?token=`；令牌存 `.token`（0600，首次啟動自動生成）。
 - 限流：全局限 1.2 秒一次，降低風控風險。
-- 端點：`GET /health`、`GET /search`、`GET|POST /compare`。
+- 端點：`GET /health`、`GET /search`、`GET|POST /compare`、`GET /sku?url=`。
 
 ## 公網隧道（可選）
 

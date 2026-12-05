@@ -21,6 +21,65 @@ async function ensurePage(task) {
   return await task.newPage();
 }
 
+// 打開規格選擇層：列表價只是參考，真實價須入此層才準
+async function openSkuPanel(page) {
+  const marked = await page.evaluate(() => {
+    const list = [...document.querySelectorAll("div,span,button")].filter((e) => {
+      const r = e.getBoundingClientRect();
+      if (r.height < 10 || r.width < 10) return false;
+      const t = (e.innerText || "").trim();
+      return t.length < 20 && /^(发起拼单|去拼单|立即购买|单独购买|已选.*)$/.test(t);
+    });
+    if (!list.length) return 0;
+    list.sort((a, b) => a.innerText.length - b.innerText.length);
+    list[0].setAttribute("data-pdd-sku-open", "1");
+    return list.length;
+  });
+  if (!marked) return false;
+  await page.click("loc=css:[data-pdd-sku-open]").catch(() => {});
+  await page.waitForTimeout(2000);
+  return true;
+}
+
+async function readSkuPanel(page) {
+  return await page.evaluate(() => {
+    const cands = [];
+    for (const e of document.querySelectorAll("div,section")) {
+      const t = (e.innerText || "").replace(/\s+/g, " ").trim();
+      if (!t || t.length > 800) continue;
+      if (!/已选/.test(t) || !/券后/.test(t)) continue;
+      const r = e.getBoundingClientRect();
+      cands.push({ t, area: Math.max(1, r.width * r.height) });
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => a.area - b.area);
+    const t = cands[0].t;
+    const num = (re) => {
+      const m = t.match(re);
+      return m ? Number(m[1]) : null;
+    };
+    return {
+      skuPrice: num(/券后\s*[¥￥]\s*([0-9.]+)/),
+      skuOrigin: num(/券前\s*[¥￥]\s*([0-9.]+)/),
+      selected: (t.match(/已选[：:]\s*([^|]{0,60})/) || [])[1] || "",
+      raw: t.slice(0, 240),
+    };
+  });
+}
+
+async function cmdSku(task, page) {
+  const url = A.url || "";
+  await page.goto(url, { timeout: 45000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  if ((await page.url()).includes("login.html")) {
+    OUT({ error: "LOGIN_REQUIRED", url });
+    return;
+  }
+  const opened = await openSkuPanel(page);
+  const sku = opened ? await readSkuPanel(page) : null;
+  OUT({ url, skuOpened: opened, sku });
+}
+
 async function cmdSearch(task, page) {
   const top = Number(A.top) || 20;
   const url =
@@ -87,7 +146,13 @@ async function cmdSearch(task, page) {
   }
   items.sort((a, b) => a.price - b.price);
   items = items.slice(0, top);
-  OUT({ query: A.kw, count: items.length, items });
+  OUT({
+    query: A.kw,
+    count: items.length,
+    priceBasis: "list",
+    note: "列表價為券後參考價；真實價須打開商品頁，進入規格選擇層（pdd sku <url>）方準。",
+    items,
+  });
 }
 
 async function cmdCompare(task, page) {
@@ -101,6 +166,8 @@ async function cmdCompare(task, page) {
         results.push({ link, error: "LOGIN_REQUIRED" });
         break;
       }
+      const skuOpened = await openSkuPanel(page);
+      const sku = skuOpened ? await readSkuPanel(page) : null;
       const d = await page.evaluate(() => {
         const rd = window.rawData || {};
         let goods = null;
@@ -138,7 +205,11 @@ async function cmdCompare(task, page) {
         link,
         url: d.url,
         title: d.goods?.name || d.title,
-        price: priceNums.length ? Math.min(...priceNums) : null,
+        listPrice: priceNums.length ? Math.min(...priceNums) : null,
+        price: sku?.skuPrice ?? (priceNums.length ? Math.min(...priceNums) : null),
+        priceBasis: sku?.skuPrice ? "sku" : "list",
+        skuOpened,
+        sku,
         prices: d.prices,
         goods: d.goods,
       });
@@ -171,6 +242,9 @@ try {
       break;
     case "compare":
       await cmdCompare(task, page);
+      break;
+    case "sku":
+      await cmdSku(task, page);
       break;
     case "login":
       await cmdLogin(task, page);
