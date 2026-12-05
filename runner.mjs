@@ -62,8 +62,47 @@ async function readSkuPanel(page) {
       skuPrice: num(/券后\s*[¥￥]\s*([0-9.]+)/),
       skuOrigin: num(/券前\s*[¥￥]\s*([0-9.]+)/),
       selected: (t.match(/已选[：:]\s*([^|]{0,60})/) || [])[1] || "",
+      masked: /前往APP|\d\?|\?\./.test(t),
       raw: t.slice(0, 240),
     };
+  });
+}
+
+async function pickSku(page, key) {
+  const found = await page.evaluate((k) => {
+    const cands = [...document.querySelectorAll("div,span")].filter((e) => {
+      const r = e.getBoundingClientRect();
+      const t = (e.innerText || "").trim();
+      return r.height > 25 && r.height < 90 && r.width > 80 && t.includes(k) && t.length < 50;
+    });
+    if (!cands.length) return 0;
+    const el = cands[cands.length - 1];
+    el.setAttribute("data-pdd-pick", "1");
+    el.scrollIntoView({ block: "center" });
+    return cands.length;
+  }, key);
+  if (!found) return null;
+  await page.click("loc=css:[data-pdd-pick]").catch(() => {});
+  await page.waitForTimeout(1200);
+  return await readSkuPanel(page);
+}
+
+async function listSkuChips(page) {
+  return await page.evaluate(() => {
+    const out = [];
+    const seen = new Set();
+    for (const e of document.querySelectorAll("div,span")) {
+      const r = e.getBoundingClientRect();
+      const t = (e.innerText || "").trim();
+      if (r.height < 25 || r.height > 90 || r.width < 80) continue;
+      if (!t || t.length > 45) continue;
+      if (!/【|PD\d+W|[黑白蓝灰]色/.test(t)) continue;
+      if (/已选|券后|券前|型号|款式/.test(t)) continue;
+      if (seen.has(t)) continue;
+      seen.add(t);
+      out.push(t);
+    }
+    return out.slice(0, 16);
   });
 }
 
@@ -76,8 +115,36 @@ async function cmdSku(task, page) {
     return;
   }
   const opened = await openSkuPanel(page);
-  const sku = opened ? await readSkuPanel(page) : null;
-  OUT({ url, skuOpened: opened, sku });
+  if (!opened) {
+    const txt = await page.evaluate(() => (document.body.innerText || "").slice(0, 240));
+    const masked = /前往APP|查看价格/.test(txt);
+    OUT({
+      url,
+      skuOpened: false,
+      sku: null,
+      note: masked ? "PRICE_MASKED：拼多多風控，暫改「前往 App 查看價格」，須靜置後再試" : "未見規格層，可能為單規格商品",
+      sample: txt.replace(/\n+/g, "|").slice(0, 100),
+    });
+    return;
+  }
+  if (A.pick) {
+    const sku = await pickSku(page, A.pick);
+    OUT({ url, skuOpened: true, picked: A.pick, sku });
+    return;
+  }
+  if (A.all) {
+    const chips = (await listSkuChips(page)).slice(0, 8);
+    const variants = [];
+    for (const c of chips) {
+      const sku = await pickSku(page, c);
+      variants.push({ option: c, skuPrice: sku?.skuPrice ?? null, skuOrigin: sku?.skuOrigin ?? null });
+      await sleep(2400 + Math.floor(Math.random() * 1200));
+    }
+    OUT({ url, skuOpened: true, count: variants.length, variants });
+    return;
+  }
+  const sku = await readSkuPanel(page);
+  OUT({ url, skuOpened: true, sku });
 }
 
 async function cmdSearch(task, page) {

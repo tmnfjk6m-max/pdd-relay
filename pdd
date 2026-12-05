@@ -13,7 +13,7 @@ usage() {
   echo "usage:"
   echo "  pdd search \"關鍵詞\" [--top 20] [--json]"
   echo "  pdd compare <links.txt|URL...> [--json]"
-  echo "  pdd sku <goods URL> [--json]"
+  echo "  pdd sku <goods URL> [--pick 規格詞] [--all] [--json]"
   echo "  pdd login | pdd close"
 }
 
@@ -71,18 +71,20 @@ PY
     run_args "$args"
     ;;
   sku)
-    url=""; json=0
+    url=""; json=0; pick=""; all=0
     while [ $# -gt 0 ]; do
       case "$1" in
         --json) json=1; shift ;;
+        --pick) pick="$2"; shift 2 ;;
+        --all) all=1; shift ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *) url="$1"; shift ;;
       esac
     done
     [ -n "$url" ] || { usage; exit 2; }
-    args=$(python3 - "$url" "$json" <<'PY'
+    args=$(python3 - "$url" "$json" "$pick" "$all" <<'PY'
 import json, sys
-print(json.dumps({"cmd": "sku", "url": sys.argv[1], "json": sys.argv[2] == "1"}))
+print(json.dumps({"cmd": "sku", "url": sys.argv[1], "json": sys.argv[2] == "1", "pick": sys.argv[3], "all": sys.argv[4] == "1"}))
 PY
 )
     run_args "$args"

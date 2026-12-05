@@ -113,7 +113,13 @@ class Handler(BaseHTTPRequestHandler):
             if not url:
                 self._send(400, {"error": "MISSING_URL"})
                 return
-            self._send(200, call_pdd(["sku", url], timeout=180))
+            args = ["sku", url]
+            pick = (q.get("pick", [""])[0] or "").strip()
+            if pick:
+                args += ["--pick", pick]
+            if (q.get("all", [""])[0] or "") in ("1", "true", "yes"):
+                args.append("--all")
+            self._send(200, call_pdd(args, timeout=240))
             return
         self._send(404, {"error": "NOT_FOUND"})
 
