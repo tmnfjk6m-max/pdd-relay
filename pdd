@@ -1,0 +1,92 @@
+#!/bin/bash
+# pdd — 拼多多比價中繼（ego-browser 驅動，復用已登入之瀏覽器）
+# 用法：
+#   pdd search "無線滑鼠" [--top 20] [--json]
+#   pdd compare links.txt [--json]
+#   pdd login
+#   pdd close
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  echo "usage:"
+  echo "  pdd search \"關鍵詞\" [--top 20] [--json]"
+  echo "  pdd compare <links.txt|URL...> [--json]"
+  echo "  pdd login | pdd close"
+}
+
+run_args() { # $1 = json 參數
+  local entry
+  entry="$(mktemp /tmp/pdd_entry.XXXXXX)"
+  printf 'globalThis.PDD_ARGS = %s;\nawait import("file://%s/runner.mjs");\n' "$1" "$DIR" >"$entry"
+  ego-browser nodejs <"$entry"
+  rm -f "$entry"
+}
+
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+  search)
+    kw=""; top=20; json=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --top) top="$2"; shift 2 ;;
+        --json) json=1; shift ;;
+        -*) echo "unknown option: $1" >&2; usage; exit 2 ;;
+        *) kw="$1"; shift ;;
+      esac
+    done
+    [ -n "$kw" ] || { usage; exit 2; }
+    args=$(python3 -c 'import json,sys
+print(json.dumps({"cmd":"search","kw":sys.argv[1],"top":int(sys.argv[2]),"json":sys.argv[3]=="1"}))' "$kw" "$top" "$json")
+    run_args "$args"
+    ;;
+  compare)
+    json=0; links=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json) json=1; shift ;;
+        -*) echo "unknown option: $1" >&2; exit 2 ;;
+        *)
+          if [ -f "$1" ]; then
+            while IFS= read -r line; do
+              line="$(echo "$line" | tr -d '\r' | xargs)"
+              [ -n "$line" ] && links+=("$line")
+            done <"$1"
+          else
+            links+=("$1")
+          fi
+          shift ;;
+      esac
+    done
+    [ ${#links[@]} -gt 0 ] || { usage; exit 2; }
+    args=$(python3 - "$json" "${links[@]}" <<'PY'
+import json, sys
+print(json.dumps({"cmd": "compare", "links": sys.argv[2:], "json": sys.argv[1] == "1"}))
+PY
+)
+    run_args "$args"
+    ;;
+  login)
+    run_args '{"cmd":"login"}'
+    ;;
+  close)
+    run_args '{"cmd":"close"}'
+    ;;
+  serve)
+    port=8787
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --port) port="$2"; shift 2 ;;
+        *) break ;;
+      esac
+    done
+    exec python3 "$DIR/serve.py" --port "$port"
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
